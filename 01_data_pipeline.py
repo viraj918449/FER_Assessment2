@@ -84,15 +84,18 @@ def validate_datasets(train_dataset, test_dataset):
 
     train_classes = set(train_dataset.classes)
     test_classes = set(test_dataset.classes)
+    expected_classes = {name.casefold() for name in EXPECTED_CLASSES}
+    normalized_train_classes = {name.casefold() for name in train_classes}
+    normalized_test_classes = {name.casefold() for name in test_classes}
 
-    if train_classes != EXPECTED_CLASSES:
+    if normalized_train_classes != expected_classes:
         raise ValueError(
             f"Training classes are incorrect.\n"
             f"Expected: {sorted(EXPECTED_CLASSES)}\n"
             f"Found: {sorted(train_classes)}"
         )
 
-    if train_classes != test_classes:
+    if normalized_train_classes != normalized_test_classes:
         raise ValueError(
             "Training and testing class folders do not match."
         )
