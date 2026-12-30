@@ -46,7 +46,7 @@ WEIGHT_DECAY = 0.0001
 PATIENCE = 9
 SEED = 42
 
-RESULTS_DIR = os.path.join("results", "ablation")
+RESULTS_DIR = os.path.join("results", "03_ablation")
 HISTORY_DIR = os.path.join(RESULTS_DIR, "training_history")
 COMPARISON_DIR = os.path.join(
     RESULTS_DIR,

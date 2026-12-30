@@ -14,7 +14,7 @@ from sklearn.model_selection import train_test_split
 DATA_DIR = "data"
 TRAIN_DIR = os.path.join(DATA_DIR, "train")
 TEST_DIR = os.path.join(DATA_DIR, "test")
-RESULTS_DIR = os.path.join("results", "data_pipeline")
+RESULTS_DIR = os.path.join("results", "01_data_pipeline")
 
 BATCH_SIZE = 64
 IMG_SIZE = 48
