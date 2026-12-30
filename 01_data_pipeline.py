@@ -14,7 +14,7 @@ from sklearn.model_selection import train_test_split
 DATA_DIR = "data"
 TRAIN_DIR = os.path.join(DATA_DIR, "train")
 TEST_DIR = os.path.join(DATA_DIR, "test")
-RESULTS_DIR = "results"
+RESULTS_DIR = os.path.join("results", "data_pipeline")
 
 BATCH_SIZE = 64
 IMG_SIZE = 48
@@ -61,7 +61,12 @@ def get_transforms(augment=False):
             transforms.RandomRotation(10),
             transforms.RandomAffine(
                 degrees=0,
-                translate=(0.1, 0.1)
+                translate=(0.05, 0.05),
+                scale=(0.9, 1.1)
+            ),
+            transforms.ColorJitter(
+                brightness=0.15,
+                contrast=0.15
             ),
         ])
 
@@ -72,6 +77,16 @@ def get_transforms(augment=False):
             std=[0.5]
         )
     ])
+
+    if augment:
+        transform_list.append(
+            transforms.RandomErasing(
+                p=0.15,
+                scale=(0.02, 0.08),
+                ratio=(0.5, 2.0),
+                value=0
+            )
+        )
 
     return transforms.Compose(transform_list)
 

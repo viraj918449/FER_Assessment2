@@ -1,6 +1,8 @@
+
 import os
-import importlib
 import random
+import importlib
+import copy
 
 import numpy as np
 import pandas as pd
@@ -11,15 +13,16 @@ import torch.nn as nn
 import torch.optim as optim
 
 from sklearn.metrics import (
-    accuracy_score,
     precision_recall_fscore_support,
-    classification_report
+    classification_report,
+    confusion_matrix,
+    ConfusionMatrixDisplay
 )
 
 
-# ==============================
-# 1. IMPORT FILE 01 AND FILE 02
-# ==============================
+# =====================================================
+# 1. IMPORT EXISTING FILES
+# =====================================================
 
 data_pipeline = importlib.import_module("01_data_pipeline")
 baseline_mod = importlib.import_module("02_baseline_cnn")
@@ -29,26 +32,36 @@ BaselineCNN = baseline_mod.BaselineCNN
 train_one_epoch = baseline_mod.train_one_epoch
 evaluate = baseline_mod.evaluate
 
+device = baseline_mod.device
 
-# ==============================
+
+# =====================================================
 # 2. CONFIGURATION
-# ==============================
-
-MODELS_DIR = "models"
-RESULTS_DIR = "results"
+# =====================================================
 
 BATCH_SIZE = 64
-EPOCHS = 20
-LEARNING_RATE = 0.001
+EPOCHS = 45
+LEARNING_RATE = 0.0005
+WEIGHT_DECAY = 0.0001
+PATIENCE = 9
 SEED = 42
 
-os.makedirs(MODELS_DIR, exist_ok=True)
-os.makedirs(RESULTS_DIR, exist_ok=True)
-
-device = torch.device(
-    "cuda" if torch.cuda.is_available() else "cpu"
+RESULTS_DIR = os.path.join("results", "ablation")
+HISTORY_DIR = os.path.join(RESULTS_DIR, "training_history")
+COMPARISON_DIR = os.path.join(
+    RESULTS_DIR,
+    "comparison_and_evaluation"
 )
+MODELS_DIR = "models"
 
+os.makedirs(HISTORY_DIR, exist_ok=True)
+os.makedirs(COMPARISON_DIR, exist_ok=True)
+os.makedirs(MODELS_DIR, exist_ok=True)
+
+
+# =====================================================
+# 3. REPRODUCIBILITY
+# =====================================================
 
 def set_seed(seed=SEED):
 
@@ -60,164 +73,278 @@ def set_seed(seed=SEED):
         torch.cuda.manual_seed_all(seed)
 
 
-# ==============================
-# 3. IMPROVED CNN MODELS
-# ==============================
+class BatchNormCNN(nn.Module):
 
-class RegularisedCNN(nn.Module):
-    """
-    Baseline CNN with Batch Normalization
-    and Dropout.
-    """
+    def __init__(self, num_classes):
 
-    def __init__(self, num_classes, dropout_rate=0.4):
+        super().__init__()
 
-        super(RegularisedCNN, self).__init__()
+        self.features = nn.Sequential(
+            nn.Conv2d(1, 32, 3, padding=1),
+            nn.BatchNorm2d(32),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2),
+
+            nn.Conv2d(32, 64, 3, padding=1),
+            nn.BatchNorm2d(64),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2),
+
+            nn.Conv2d(64, 128, 3, padding=1),
+            nn.BatchNorm2d(128),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2)
+        )
+
+        self.classifier = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(128 * 6 * 6, 256),
+            nn.ReLU(inplace=True),
+            nn.Linear(256, num_classes)
+        )
+
+    def forward(self, x):
+
+        return self.classifier(self.features(x))
+
+
+class DropoutCNN(nn.Module):
+
+    def __init__(self, num_classes, dropout_rate=0.3):
+
+        super().__init__()
+
+        self.features = nn.Sequential(
+            nn.Conv2d(1, 32, 3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2),
+
+            nn.Conv2d(32, 64, 3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2),
+
+            nn.Conv2d(64, 128, 3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2)
+        )
+
+        self.classifier = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(128 * 6 * 6, 256),
+            nn.ReLU(inplace=True),
+            nn.Dropout(dropout_rate),
+            nn.Linear(256, num_classes)
+        )
+
+    def forward(self, x):
+
+        return self.classifier(self.features(x))
+
+
+# =====================================================
+# 5. IMPROVED DEEPER CNN
+# =====================================================
+
+class DeeperCNN(nn.Module):
+
+    def __init__(self, num_classes):
+
+        super().__init__()
 
         self.features = nn.Sequential(
 
             # Block 1
-            nn.Conv2d(1, 32, kernel_size=3, padding=1),
-            nn.BatchNorm2d(32),
-            nn.ReLU(),
+            nn.Conv2d(1, 32, 3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(32, 32, 3, padding=1),
+            nn.ReLU(inplace=True),
             nn.MaxPool2d(2),
 
             # Block 2
-            nn.Conv2d(32, 64, kernel_size=3, padding=1),
-            nn.BatchNorm2d(64),
-            nn.ReLU(),
+            nn.Conv2d(32, 64, 3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(64, 64, 3, padding=1),
+            nn.ReLU(inplace=True),
             nn.MaxPool2d(2),
 
             # Block 3
-            nn.Conv2d(64, 128, kernel_size=3, padding=1),
-            nn.BatchNorm2d(128),
-            nn.ReLU(),
-            nn.MaxPool2d(2)
+            nn.Conv2d(64, 128, 3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(128, 128, 3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2),
+
+            # Block 4
+            nn.Conv2d(128, 256, 3, padding=1),
+            nn.ReLU(inplace=True),
+
+            nn.AdaptiveAvgPool2d((1, 1))
         )
 
         self.classifier = nn.Sequential(
 
             nn.Flatten(),
 
-            nn.Dropout(dropout_rate),
+            nn.Linear(256, 128),
+            nn.ReLU(inplace=True),
 
-            nn.Linear(128 * 6 * 6, 256),
-            nn.ReLU(),
-
-            nn.Dropout(dropout_rate),
-
-            nn.Linear(256, num_classes)
+            nn.Linear(128, num_classes)
         )
 
     def forward(self, x):
 
         x = self.features(x)
-        x = self.classifier(x)
-
-        return x
+        return self.classifier(x)
 
 
-class DeeperCNN(nn.Module):
-    """
-    Four convolutional blocks:
-    32 -> 64 -> 128 -> 256 filters.
-    """
-
-    def __init__(self, num_classes):
-
-        super(DeeperCNN, self).__init__()
-
-        self.features = nn.Sequential(
-
-            # Block 1: 48x48 -> 24x24
-            nn.Conv2d(1, 32, kernel_size=3, padding=1),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-
-            # Block 2: 24x24 -> 12x12
-            nn.Conv2d(32, 64, kernel_size=3, padding=1),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-
-            # Block 3: 12x12 -> 6x6
-            nn.Conv2d(64, 128, kernel_size=3, padding=1),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-
-            # Block 4: 6x6 -> 3x3
-            nn.Conv2d(128, 256, kernel_size=3, padding=1),
-            nn.ReLU(),
-            nn.MaxPool2d(2)
-        )
-
-        self.classifier = nn.Sequential(
-
-            nn.Flatten(),
-
-            nn.Linear(256 * 3 * 3, 256),
-            nn.ReLU(),
-
-            nn.Linear(256, num_classes)
-        )
-
-    def forward(self, x):
-
-        x = self.features(x)
-        x = self.classifier(x)
-
-        return x
-
-
-# ==============================
-# 4. COMPUTE CLASS WEIGHTS
-# ==============================
+# =====================================================
+# 6. COMPUTE CLASS WEIGHTS
+# =====================================================
 
 def compute_class_weights(train_loader, num_classes):
 
-    counts = torch.zeros(num_classes, dtype=torch.float)
+    counts = torch.zeros(num_classes)
 
     for _, labels in train_loader:
 
-        for label in labels:
-            counts[label] += 1
+        counts += torch.bincount(
+            labels,
+            minlength=num_classes
+        ).float()
 
-    weights = counts.sum() / (
-        num_classes * torch.clamp(counts, min=1.0)
+    # Square-root inverse frequency gives less
+    # aggressive weights than ordinary inverse frequency.
+
+    weights = torch.sqrt(
+        counts.sum() / torch.clamp(counts, min=1)
     )
+
+    weights = weights / weights.mean()
 
     return weights.to(device)
 
 
-# ==============================
-# 5. RUN ONE EXPERIMENT
-# ==============================
+# =====================================================
+# 7. MODEL PARAMETER COUNT
+# =====================================================
+
+def count_parameters(model):
+
+    return sum(
+        p.numel()
+        for p in model.parameters()
+        if p.requires_grad
+    )
+
+
+# =====================================================
+# 8. PLOT TRAINING HISTORY
+# =====================================================
+
+def plot_history(history, name):
+
+    epochs = range(1, len(history["train_loss"]) + 1)
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+
+    axes[0].plot(
+        epochs,
+        history["train_loss"],
+        label="Training Loss"
+    )
+
+    axes[0].plot(
+        epochs,
+        history["val_loss"],
+        label="Validation Loss"
+    )
+
+    axes[0].set_title("Loss")
+    axes[0].set_xlabel("Epoch")
+    axes[0].legend()
+    axes[0].grid(alpha=0.3)
+
+    axes[1].plot(
+        epochs,
+        history["train_accuracy"],
+        label="Training Accuracy"
+    )
+
+    axes[1].plot(
+        epochs,
+        history["val_accuracy"],
+        label="Validation Accuracy"
+    )
+
+    axes[1].set_title("Accuracy")
+    axes[1].set_xlabel("Epoch")
+    axes[1].legend()
+    axes[1].grid(alpha=0.3)
+
+    plt.suptitle(name)
+    plt.tight_layout()
+
+    safe_name = name.lower().replace(" ", "_").replace("+", "and")
+
+    plt.savefig(
+        os.path.join(
+            HISTORY_DIR,
+            f"{safe_name}_history.png"
+        ),
+        dpi=300
+    )
+
+    plt.close()
+
+
+# =====================================================
+# 9. RUN ONE EXPERIMENT
+# =====================================================
 
 def run_experiment(
     name,
     model,
     train_loader,
     val_loader,
-    criterion
+    class_names,
+    criterion,
+    learning_rate=LEARNING_RATE
 ):
-
-    set_seed()
 
     model = model.to(device)
 
-    optimizer = optim.Adam(
+    optimizer = optim.AdamW(
         model.parameters(),
-        lr=LEARNING_RATE
+        lr=learning_rate,
+        weight_decay=WEIGHT_DECAY
     )
 
-    best_val_accuracy = -1.0
+    scheduler = optim.lr_scheduler.ReduceLROnPlateau(
+        optimizer,
+        mode="min",
+        factor=0.5,
+        patience=2,
+        min_lr=0.00001
+    )
+
+    history = {
+        "train_loss": [],
+        "val_loss": [],
+        "train_accuracy": [],
+        "val_accuracy": []
+    }
+
+    best_accuracy = -1.0
     best_state = None
-    best_metrics = None
+    best_epoch = 0
+
+    best_val_loss = float("inf")
+    patience_counter = 0
 
     print(f"\n========== {name} ==========")
 
     for epoch in range(1, EPOCHS + 1):
 
-        # Train
         train_loss, train_accuracy = train_one_epoch(
             model,
             train_loader,
@@ -225,177 +352,156 @@ def run_experiment(
             optimizer
         )
 
-        # Validate
         val_loss, val_accuracy, labels, predictions = evaluate(
             model,
             val_loader,
             criterion
         )
 
-        # Save the best model using validation accuracy
-        if val_accuracy > best_val_accuracy:
+        scheduler.step(val_loss)
 
-            best_val_accuracy = val_accuracy
+        history["train_loss"].append(train_loss)
+        history["val_loss"].append(val_loss)
+
+        history["train_accuracy"].append(train_accuracy)
+        history["val_accuracy"].append(val_accuracy)
+
+        current_lr = optimizer.param_groups[0]["lr"]
+
+        print(
+            f"Epoch [{epoch}/{EPOCHS}] "
+            f"Train Loss: {train_loss:.4f} | "
+            f"Train Acc: {train_accuracy * 100:.2f}% | "
+            f"Val Loss: {val_loss:.4f} | "
+            f"Val Acc: {val_accuracy * 100:.2f}% | "
+            f"LR: {current_lr:.6f}"
+        )
+
+        # Save best model according to validation accuracy
+
+        if val_accuracy > best_accuracy:
+
+            best_accuracy = val_accuracy
+            best_epoch = epoch
 
             best_state = {
                 key: value.detach().cpu().clone()
                 for key, value in model.state_dict().items()
             }
 
-            precision, recall, f1, _ = (
-                precision_recall_fscore_support(
-                    labels,
-                    predictions,
-                    average="macro",
-                    zero_division=0
-                )
-            )
+        # Early stopping monitors validation loss
 
-            best_metrics = {
-                "Experiment": name,
-                "Val_Loss": round(val_loss, 4),
-                "Val_Accuracy (%)": round(
-                    val_accuracy * 100, 2
-                ),
-                "Macro_Precision (%)": round(
-                    precision * 100, 2
-                ),
-                "Macro_Recall (%)": round(
-                    recall * 100, 2
-                ),
-                "Macro_F1 (%)": round(
-                    f1 * 100, 2
-                ),
-                "Parameters": sum(
-                    p.numel()
-                    for p in model.parameters()
-                    if p.requires_grad
-                )
-            }
+        if val_loss < best_val_loss - 0.0001:
 
-        if epoch == 1 or epoch % 5 == 0 or epoch == EPOCHS:
+            best_val_loss = val_loss
+            patience_counter = 0
 
-            print(
-                f"Epoch [{epoch}/{EPOCHS}] "
-                f"Train Loss: {train_loss:.4f} | "
-                f"Train Acc: {train_accuracy * 100:.2f}% | "
-                f"Val Loss: {val_loss:.4f} | "
-                f"Val Acc: {val_accuracy * 100:.2f}%"
-            )
+        else:
 
-    print(
-        f"\nBest Validation Accuracy: "
-        f"{best_val_accuracy * 100:.2f}%"
+            patience_counter += 1
+
+        if patience_counter >= PATIENCE:
+
+            print("\nEarly stopping triggered.")
+            break
+
+    # Restore the best accuracy checkpoint
+
+    model.load_state_dict(best_state)
+
+    val_loss, val_accuracy, labels, predictions = evaluate(
+        model,
+        val_loader,
+        criterion
     )
 
-    return best_metrics, best_state
-
-
-# ==============================
-# 6. PLOT EXPERIMENT COMPARISON
-# ==============================
-
-def plot_ablation_comparison(df):
-
-    metrics = [
-        "Val_Accuracy (%)",
-        "Macro_Precision (%)",
-        "Macro_Recall (%)",
-        "Macro_F1 (%)"
-    ]
-
-    x = np.arange(len(df))
-    width = 0.2
-
-    plt.figure(figsize=(12, 6))
-
-    for i, metric in enumerate(metrics):
-
-        plt.bar(
-            x + (i - 1.5) * width,
-            df[metric],
-            width,
-            label=metric.replace(" (%)", "")
-        )
-
-    plt.xticks(
-        x,
-        df["Experiment"],
-        rotation=20,
-        ha="right"
+    precision, recall, f1, _ = precision_recall_fscore_support(
+        labels,
+        predictions,
+        average="macro",
+        zero_division=0
     )
 
-    plt.ylabel("Score (%)")
-    plt.title("CNN Ablation Study Comparison")
+    metrics = {
 
-    plt.ylim(0, 100)
-    plt.legend()
-    plt.grid(axis="y", alpha=0.3)
+        "Experiment": name,
 
-    plt.tight_layout()
+        "Best Epoch": best_epoch,
 
-    save_path = os.path.join(
-        RESULTS_DIR,
-        "ablation_comparison.png"
+        "Val Loss": round(val_loss, 4),
+
+        "Val Accuracy (%)": round(
+            val_accuracy * 100, 2
+        ),
+
+        "Macro Precision (%)": round(
+            precision * 100, 2
+        ),
+
+        "Macro Recall (%)": round(
+            recall * 100, 2
+        ),
+
+        "Macro F1 (%)": round(
+            f1 * 100, 2
+        ),
+
+        "Parameters": count_parameters(model)
+    }
+
+    plot_history(history, name)
+
+    print("\nBest validation accuracy:", round(best_accuracy * 100, 2), "%")
+
+    return metrics, best_state
+
+
+# =====================================================
+# 10. CREATE FRESH DATA LOADERS
+# =====================================================
+
+def create_loaders(augment=False):
+
+    return get_dataloaders(
+        batch_size=BATCH_SIZE,
+        augment_train=augment,
+        seed=SEED
     )
 
-    plt.savefig(
-        save_path,
-        dpi=300,
-        bbox_inches="tight"
-    )
 
-    plt.show()
-    plt.close()
-
-    print("Saved comparison chart:", save_path)
-
-
-# ==============================
-# 7. MAIN FUNCTION
-# ==============================
+# =====================================================
+# 11. MAIN FUNCTION
+# =====================================================
 
 def main():
 
-    set_seed()
+    results = []
+    saved_models = {}
 
     print("Using device:", device)
 
-    # Load datasets with the same validation split
-    train_clean, val_loader, test_loader, class_names = (
-        get_dataloaders(
-            batch_size=BATCH_SIZE,
-            augment_train=False,
-            seed=SEED
-        )
-    )
+    # -------------------------------------------------
+    # Experiment 0: Common Task 2 reference baseline
+    # -------------------------------------------------
 
-    train_aug, _, _, _ = get_dataloaders(
-        batch_size=BATCH_SIZE,
-        augment_train=True,
-        seed=SEED
+    set_seed()
+
+    train_loader, val_loader, test_loader, class_names = (
+        create_loaders(augment=False)
     )
 
     num_classes = len(class_names)
 
     print("\nClasses:", class_names)
 
-    results = []
-    saved_models = {}
-
-    # --------------------------------
-    # Experiment 0: Baseline CNN
-    # --------------------------------
-
-    set_seed()
-
     model = BaselineCNN(num_classes)
 
     metrics, state = run_experiment(
         "Baseline CNN",
         model,
-        train_clean,
+        train_loader,
         val_loader,
+        class_names,
         nn.CrossEntropyLoss()
     )
 
@@ -406,19 +512,24 @@ def main():
         state
     )
 
-    # --------------------------------
+    # -------------------------------------------------
     # Experiment 1: Data Augmentation
-    # --------------------------------
+    # -------------------------------------------------
 
     set_seed()
+
+    train_loader, val_loader, _, _ = create_loaders(
+        augment=True
+    )
 
     model = BaselineCNN(num_classes)
 
     metrics, state = run_experiment(
         "Data Augmentation",
         model,
-        train_aug,
+        train_loader,
         val_loader,
+        class_names,
         nn.CrossEntropyLoss()
     )
 
@@ -429,45 +540,83 @@ def main():
         state
     )
 
-    # --------------------------------
-    # Experiment 2: BatchNorm + Dropout
-    # --------------------------------
+    # -------------------------------------------------
+    # Experiment 2: Batch Normalisation only
+    # -------------------------------------------------
 
     set_seed()
 
-    model = RegularisedCNN(
-        num_classes,
-        dropout_rate=0.4
+    train_loader, val_loader, _, _ = create_loaders(
+        augment=False
     )
 
+    model = BatchNormCNN(num_classes)
+
     metrics, state = run_experiment(
-        "BatchNorm + Dropout",
+        "Batch Normalisation",
         model,
-        train_clean,
+        train_loader,
         val_loader,
+        class_names,
         nn.CrossEntropyLoss()
     )
 
     results.append(metrics)
 
-    saved_models["BatchNorm + Dropout"] = (
-        "regularised",
+    saved_models["Batch Normalisation"] = (
+        "batchnorm",
         state
     )
 
-    # --------------------------------
-    # Experiment 3: Deeper CNN
-    # --------------------------------
+    # -------------------------------------------------
+    # Experiment 3: Dropout only
+    # -------------------------------------------------
 
     set_seed()
+
+    train_loader, val_loader, _, _ = create_loaders(
+        augment=False
+    )
+
+    model = DropoutCNN(
+        num_classes,
+        dropout_rate=0.3
+    )
+
+    metrics, state = run_experiment(
+        "Dropout Regularisation",
+        model,
+        train_loader,
+        val_loader,
+        class_names,
+        nn.CrossEntropyLoss()
+    )
+
+    results.append(metrics)
+
+    saved_models["Dropout Regularisation"] = (
+        "dropout",
+        state
+    )
+
+    # -------------------------------------------------
+    # Experiment 4: Deeper CNN
+    # -------------------------------------------------
+
+    set_seed()
+
+    train_loader, val_loader, _, _ = create_loaders(
+        augment=False
+    )
 
     model = DeeperCNN(num_classes)
 
     metrics, state = run_experiment(
         "Deeper CNN",
         model,
-        train_clean,
+        train_loader,
         val_loader,
+        class_names,
         nn.CrossEntropyLoss()
     )
 
@@ -478,24 +627,29 @@ def main():
         state
     )
 
-    # --------------------------------
-    # Experiment 4: Weighted Loss
-    # --------------------------------
-
-    class_weights = compute_class_weights(
-        train_clean,
-        num_classes
-    )
+    # -------------------------------------------------
+    # Experiment 5: Weighted Loss
+    # -------------------------------------------------
 
     set_seed()
+
+    train_loader, val_loader, _, _ = create_loaders(
+        augment=False
+    )
+
+    class_weights = compute_class_weights(
+        train_loader,
+        num_classes
+    )
 
     model = BaselineCNN(num_classes)
 
     metrics, state = run_experiment(
         "Weighted Loss",
         model,
-        train_clean,
+        train_loader,
         val_loader,
+        class_names,
         nn.CrossEntropyLoss(weight=class_weights)
     )
 
@@ -506,14 +660,43 @@ def main():
         state
     )
 
-    # ==============================
-    # 8. SAVE RESULTS TABLE
-    # ==============================
+    # -------------------------------------------------
+    # Experiment 6: Reduced learning rate
+    # -------------------------------------------------
+
+    set_seed()
+
+    train_loader, val_loader, _, _ = create_loaders(
+        augment=False
+    )
+
+    model = BaselineCNN(num_classes)
+
+    metrics, state = run_experiment(
+        "Reduced Learning Rate (AdamW)",
+        model,
+        train_loader,
+        val_loader,
+        class_names,
+        nn.CrossEntropyLoss(),
+        learning_rate=LEARNING_RATE / 2
+    )
+
+    results.append(metrics)
+
+    saved_models["Reduced Learning Rate (AdamW)"] = (
+        "baseline",
+        state
+    )
+
+    # =================================================
+    # 12. SAVE RESULTS TABLE
+    # =================================================
 
     df = pd.DataFrame(results)
 
     csv_path = os.path.join(
-        RESULTS_DIR,
+        COMPARISON_DIR,
         "ablation_results.csv"
     )
 
@@ -523,18 +706,56 @@ def main():
 
     print(df.to_string(index=False))
 
-    print("\nSaved results table:", csv_path)
+    print("\nSaved results:", csv_path)
 
-    # Plot comparison
-    plot_ablation_comparison(df)
+    # =================================================
+    # 13. COMPARISON GRAPH
+    # =================================================
 
-    # ==============================
-    # 9. SELECT BEST MODEL
-    # ==============================
+    metrics_to_plot = [
+        "Val Accuracy (%)",
+        "Macro Precision (%)",
+        "Macro Recall (%)",
+        "Macro F1 (%)"
+    ]
 
-    best_index = df["Val_Accuracy (%)"].idxmax()
+    df_plot = df.set_index("Experiment")[
+        metrics_to_plot
+    ]
 
-    best_name = df.loc[best_index, "Experiment"]
+    ax = df_plot.plot(
+        kind="bar",
+        figsize=(12, 6),
+        width=0.8
+    )
+
+    ax.set_ylabel("Score (%)")
+    ax.set_title("Ablation Study: CNN Variants")
+    ax.set_ylim(0, 100)
+    ax.grid(axis="y", alpha=0.3)
+    plt.xticks(rotation=20, ha="right")
+    plt.tight_layout()
+
+    plt.savefig(
+        os.path.join(
+            COMPARISON_DIR,
+            "ablation_comparison.png"
+        ),
+        dpi=300
+    )
+
+    plt.close()
+
+    # =================================================
+    # 14. SELECT BEST MODEL
+    # =================================================
+
+    best_index = df["Val Accuracy (%)"].idxmax()
+
+    best_name = df.loc[
+        best_index,
+        "Experiment"
+    ]
 
     best_arch, best_state = saved_models[best_name]
 
@@ -542,13 +763,13 @@ def main():
 
     print(
         "Best Validation Accuracy:",
-        df.loc[best_index, "Val_Accuracy (%)"],
+        df.loc[best_index, "Val Accuracy (%)"],
         "%"
     )
 
-    # ==============================
-    # 10. SAVE BEST MODEL
-    # ==============================
+    # =================================================
+    # 15. SAVE BEST MODEL
+    # =================================================
 
     best_model_path = os.path.join(
         MODELS_DIR,
@@ -561,8 +782,8 @@ def main():
         "input_channels": 1
     }
 
-    if best_arch == "regularised":
-        model_config["dropout_rate"] = 0.4
+    if best_arch == "dropout":
+        model_config["dropout_rate"] = 0.3
 
     torch.save(
         {
@@ -571,7 +792,7 @@ def main():
             "model_config": model_config,
             "best_model_name": best_name,
             "best_val_accuracy": float(
-                df.loc[best_index, "Val_Accuracy (%)"]
+                df.loc[best_index, "Val Accuracy (%)"]
             )
         },
         best_model_path
@@ -579,16 +800,25 @@ def main():
 
     print("\nBest model saved:", best_model_path)
 
-    # ==============================
-    # 11. FINAL TEST EVALUATION
-    # ==============================
+    # =================================================
+    # 16. FINAL TEST EVALUATION
+    # =================================================
 
-    # Recreate the selected architecture
-    if best_arch == "regularised":
+    # Load test dataset only after model selection
 
-        winner_model = RegularisedCNN(
+    _, _, test_loader, _ = create_loaders(
+        augment=False
+    )
+
+    if best_arch == "batchnorm":
+
+        winner_model = BatchNormCNN(num_classes)
+
+    elif best_arch == "dropout":
+
+        winner_model = DropoutCNN(
             num_classes,
-            dropout_rate=0.4
+            dropout_rate=0.3
         )
 
     elif best_arch == "deeper":
@@ -602,13 +832,10 @@ def main():
     winner_model.load_state_dict(best_state)
     winner_model = winner_model.to(device)
 
-    # Test set is used only once after model selection
-    test_loss, test_accuracy, test_labels, test_predictions = (
-        evaluate(
-            winner_model,
-            test_loader,
-            nn.CrossEntropyLoss()
-        )
+    test_loss, test_accuracy, test_labels, test_predictions = evaluate(
+        winner_model,
+        test_loader,
+        nn.CrossEntropyLoss()
     )
 
     test_precision, test_recall, test_f1, _ = (
@@ -623,11 +850,11 @@ def main():
     print("\n========== FINAL TEST RESULTS ==========")
 
     print("Selected Model:", best_name)
-    print(f"Test Loss       : {test_loss:.4f}")
-    print(f"Test Accuracy   : {test_accuracy * 100:.2f}%")
-    print(f"Macro Precision : {test_precision * 100:.2f}%")
-    print(f"Macro Recall    : {test_recall * 100:.2f}%")
-    print(f"Macro F1-Score  : {test_f1 * 100:.2f}%")
+    print(f"Test Loss: {test_loss:.4f}")
+    print(f"Test Accuracy: {test_accuracy * 100:.2f}%")
+    print(f"Macro Precision: {test_precision * 100:.2f}%")
+    print(f"Macro Recall: {test_recall * 100:.2f}%")
+    print(f"Macro F1: {test_f1 * 100:.2f}%")
 
     print("\nTest Classification Report:\n")
 
@@ -641,37 +868,63 @@ def main():
         )
     )
 
-    # Save final test results
-    test_results = pd.DataFrame([
-        {
-            "Best Model": best_name,
-            "Test Loss": round(test_loss, 4),
-            "Test Accuracy (%)": round(
-                test_accuracy * 100, 2
-            ),
-            "Macro Precision (%)": round(
-                test_precision * 100, 2
-            ),
-            "Macro Recall (%)": round(
-                test_recall * 100, 2
-            ),
-            "Macro F1 (%)": round(
-                test_f1 * 100, 2
-            )
-        }
-    ])
+    # Test confusion matrix
+
+    cm = confusion_matrix(
+        test_labels,
+        test_predictions,
+        labels=list(range(num_classes))
+    )
+
+    display = ConfusionMatrixDisplay(
+        confusion_matrix=cm,
+        display_labels=class_names
+    )
+
+    fig, ax = plt.subplots(figsize=(9, 8))
+
+    display.plot(
+        ax=ax,
+        cmap="Blues",
+        xticks_rotation=45
+    )
+
+    plt.title("Final Test Confusion Matrix")
+    plt.tight_layout()
+
+    plt.savefig(
+        os.path.join(
+            COMPARISON_DIR,
+            "final_test_confusion_matrix.png"
+        ),
+        dpi=300
+    )
+
+    plt.close()
+
+    # Save final test metrics
+
+    test_results = pd.DataFrame([{
+
+        "Best Model": best_name,
+        "Test Loss": round(test_loss, 4),
+        "Test Accuracy (%)": round(test_accuracy * 100, 2),
+        "Macro Precision (%)": round(test_precision * 100, 2),
+        "Macro Recall (%)": round(test_recall * 100, 2),
+        "Macro F1 (%)": round(test_f1 * 100, 2)
+
+    }])
 
     test_results.to_csv(
-        os.path.join(RESULTS_DIR, "final_test_results.csv"),
+        os.path.join(
+            COMPARISON_DIR,
+            "final_test_results.csv"
+        ),
         index=False
     )
 
-    print("\nTask 2 completed successfully.")
+    print("\nAblation study completed successfully.")
 
-
-# ==============================
-# 12. RUN PROGRAM
-# ==============================
 
 if __name__ == "__main__":
     main()

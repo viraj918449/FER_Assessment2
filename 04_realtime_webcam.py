@@ -17,7 +17,8 @@ baseline_mod = importlib.import_module("02_baseline_cnn")
 ablation_mod = importlib.import_module("03_ablation_study")
 
 BaselineCNN = baseline_mod.BaselineCNN
-RegularisedCNN = ablation_mod.RegularisedCNN
+BatchNormCNN = ablation_mod.BatchNormCNN
+DropoutCNN = ablation_mod.DropoutCNN
 DeeperCNN = ablation_mod.DeeperCNN
 
 
@@ -109,14 +110,20 @@ def load_best_model(model_path, device):
     num_classes = len(class_names)
 
     # Recreate the correct model architecture
-    if arch == "regularised":
+    if arch == "batchnorm":
+
+        model = BatchNormCNN(
+            num_classes=num_classes
+        )
+
+    elif arch == "dropout":
 
         dropout_rate = model_config.get(
             "dropout_rate",
-            0.4
+            0.3
         )
 
-        model = RegularisedCNN(
+        model = DropoutCNN(
             num_classes=num_classes,
             dropout_rate=dropout_rate
         )

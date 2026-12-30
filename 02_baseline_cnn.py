@@ -25,7 +25,7 @@ get_dataloaders = data_pipeline.get_dataloaders
 # 1. CONFIGURATION
 # ==============================
 
-RESULTS_DIR = "results"
+RESULTS_DIR = os.path.join("results", "baseline")
 MODELS_DIR = "models"
 
 BATCH_SIZE = 64
