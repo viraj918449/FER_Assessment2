@@ -1,2 +1,2 @@
 Best Model,Test Loss,Test Accuracy (%),Macro Precision (%),Macro Recall (%),Macro F1 (%)
-Data Augmentation,1.0579,62.98,60.1,59.31,59.52
+Data Augmentation,1.0617,62.9,60.65,59.56,59.99

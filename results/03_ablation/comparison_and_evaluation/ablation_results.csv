@@ -1,8 +1,8 @@
 Experiment,Best Epoch,Val Loss,Val Accuracy (%),Macro Precision (%),Macro Recall (%),Macro F1 (%),Parameters
-Baseline CNN,7,1.2486,57.28,58.17,52.6,54.1,1274375
-Data Augmentation,35,1.0632,62.5,59.8,57.81,58.53,1274375
-Batch Normalisation,9,1.2121,59.55,61.91,54.72,56.02,1274823
-Dropout Regularisation,16,1.6994,58.67,59.51,54.77,56.34,1274375
-Deeper CNN,18,1.2503,60.23,56.89,53.06,54.18,615399
-Weighted Loss,7,1.3232,56.23,53.26,52.92,52.59,1274375
-Reduced Learning Rate (AdamW),16,1.4542,56.86,54.37,52.95,53.49,1274375
+Baseline CNN,8,1.265,57.49,55.45,52.58,53.55,1274375
+Data Augmentation,32,1.0808,62.08,60.32,56.36,57.68,1274375
+Batch Normalisation,12,1.3491,58.58,58.86,54.14,55.41,1274823
+Dropout Regularisation,12,1.3818,59.04,58.73,54.49,55.87,1274375
+Deeper CNN,15,1.1225,59.76,56.22,52.64,52.88,615399
+Weighted Loss,11,1.7711,56.33,55.28,53.18,53.94,1274375
+Reduced Learning Rate (AdamW),12,1.2519,56.93,54.91,52.4,53.0,1274375
